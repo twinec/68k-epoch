@@ -1,97 +1,46 @@
 <?php
-
-require_once('php/autoloader.php');
-
-$section="";
-$loc = "US";
-$lang = "en";
-$feed_url="";
-
-if(isset( $_GET['section'])) {
-    $section = $_GET["section"];
+require_once __DIR__ . '/php/autoloader.php';
+function h($v) { return htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
+function plain_text($v) {
+    $v = html_entity_decode(strip_tags((string)$v), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $v = strtr($v, array("‘"=>"'", "’"=>"'", "“"=>'"', "”"=>'"', "–"=>"-", "—"=>"-", "…"=>"..."));
+    return trim(preg_replace('/\s+/u', ' ', $v));
 }
-if(isset( $_GET['loc'])) {
-    $loc = strtoupper($_GET["loc"]);
-}
-if(isset( $_GET['lang'])) {
-    $lang = $_GET["lang"];
-}
-
-if($section) {
-	$feed_url="https://www.theepochtimes.com/feed/".strtoupper($section)."?ned=".$loc."&hl=".$lang;
-} else {}
-
-//https://news.google.com/news/rss/headlines/section/topic/CATEGORYNAME?ned=in&hl=en
+$sections = array(
+ 'top'=>array('Top Stories','https://feed.theepochtimes.com/us/feed'),
+ 'nation'=>array('U.S. News','https://feed.theepochtimes.com/us/feed'),
+ 'world'=>array('World News','https://feed.theepochtimes.com/world/feed'),
+ 'business'=>array('Business & Markets','https://feed.theepochtimes.com/business/feed'),
+ 'technology'=>array('Technology','https://feed.theepochtimes.com/tech/feed'),
+ 'entertainment'=>array('Entertainment','https://feed.theepochtimes.com/entertainment/feed'),
+ 'science'=>array('Science','https://feed.theepochtimes.com/science/feed'),
+ 'health'=>array('Health & Wellness','https://feed.theepochtimes.com/wellness/feed')
+);
+$section = isset($_GET['section']) ? strtolower($_GET['section']) : 'top';
+if (!isset($sections[$section])) $section = 'top';
 $feed = new SimplePie();
- 
-// Set the feed to process.
-$feed->set_feed_url($feed_url);
- 
-// Run SimplePie.
+$feed->set_feed_url($sections[$section][1]);
+$feed->enable_cache(true);
+$feed->set_cache_location(sys_get_temp_dir());
+$feed->set_cache_duration(900);
 $feed->init();
- 
-// This makes sure that the content is sent to the browser as text/html and the UTF-8 character set (since we didn't change it).
-$feed->handle_content_type();
-
-//replace chars that old machines probably can't handle
-function clean_str($str) {
-    $str = str_replace( "‘", "'", $str );    
-    $str = str_replace( "’", "'", $str );  
-    $str = str_replace( "“", '"', $str ); 
-    $str = str_replace( "”", '"', $str );
-    $str = str_replace( "–", '-', $str );
-	$str = str_replace( '&nbsp;', ' - ', $str );
-
-    return $str;
-}
- 
+$feed_error = $feed->error();
 ?>
 <!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 2.0//EN">
-<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-
-<html>
-<head>
-	<title>68k.news: Headlines From the Future</title>
-</head>
+<html><head><title>68k.epoch - Epoch Times for vintage computers</title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head>
 <body>
-	<center><h1><b>68k.news:</b> <font color="#9400d3"><i>Headlines from the Future</i></font></h1></center>
-	<hr>
-	<center><small>Basic HTML Google News for vintage computers. Built by <a href="https://youtube.com/ActionRetro" target="_blank"><b>Action Retro</b></a> on YouTube. Tested on Netscape 1.1 through 4 on a Mac SE/30.</small></center>
-	<?php
-	if($section) {
-		$section_title = explode(" - ", strtoupper($feed->get_title()));
-		echo "<center><h2>" . $section_title[0]  . " NEWS</h2></center>";
-	}
-	?>
-	<small>
-	<p>
-	<center><a href="index.php?loc=<?php echo $loc ?>">TOP</a> <a href="index.php?section=world&loc=<?php echo strtoupper($loc) ?>">WORLD</a> <a href="index.php?section=nation&loc=<?php echo strtoupper($loc) ?>">NATION</a> <a href="index.php?section=business&loc=<?php echo strtoupper($loc) ?>">BUSINESS</a> <a href="index.php?section=technology&loc=<?php echo strtoupper($loc) ?>">TECHNOLOGY</a> <a href="index.php?section=entertainment&loc=<?php echo strtoupper($loc) ?>">ENTERTAINMENT</a> <a href="index.php?section=sports&loc=<?php echo strtoupper($loc) ?>">SPORTS</a> <a href="index.php?section=science&loc=<?php echo strtoupper($loc) ?>">SCIENCE</a> <a href="index.php?section=health&loc=<?php echo strtoupper($loc) ?>">HEALTH</a><br>
-	<font size="1">-=-=-=-=-=-=-=-=-=-=-=-=-=-</font>
-	<br><?php echo strtoupper($loc) ?> Edition <a href="choose_edition.php">(Change)</a></center>
-	</p>
-	</small>
-	<?php
-	/*
-	Here, we'll loop through all of the items in the feed, and $item represents the current item in the loop.
-	*/
-	foreach ($feed->get_items() as $item):
-	?>
- 
-			<h3><font size="5"><a href="<?php echo 'article.php?loc=' . $loc . '&a=' . $item->get_permalink(); ?>"><?php echo clean_str($item->get_title()); ?></a></font></h3>
-			<p><font size="4"><?php 
-            $subheadlines = clean_str($item->get_description());
-            $remove_google_link = explode("<li><strong>", $subheadlines);
-            $no_blank = str_replace('target="_blank"', "", $remove_google_link[0]) . "</li></ol></font></p>"; 
-            $cleaned_links = str_replace('<a href="', '<a href="article.php?loc=' . $loc . '&a=', $no_blank);
-			$cleaned_links = strip_tags($cleaned_links, '<a><ol><ul><li><br><p><small><font><b><strong><i><em><blockquote><h1><h2><h3><h4><h5><h6>');
-    		$cleaned_links = str_replace( 'strong>', 'b>', $cleaned_links); //change <strong> to <b>
-    		$cleaned_links = str_replace( 'em>', 'i>', $cleaned_links); //change <em> to <i>
-			$cleaned_links = str_replace( "View Full Coverage on Google News", "", $cleaned_links);
-            echo $cleaned_links;
-            ?></p>
-			<p><small>Posted on <?php echo $item->get_date('j F Y | g:i a'); ?></small></p>
- 
-	<?php endforeach; ?>
-	<p><center><small>v1.0 Powered by Mozilla Readability (Andres Rey PHP Port) and SimplePie</small><center></p>
-</body>
-</html>
+<center><h1><b>68k.epoch</b></h1><i>Modern news, readable on vintage computers</i></center><hr>
+<center><small>A lightweight text-first view of The Epoch Times</small></center>
+<p><center>
+<?php foreach ($sections as $key=>$entry): ?><a href="index.php?section=<?php echo h($key); ?>"><?php echo h(strtoupper($key)); ?></a> &nbsp;<?php endforeach; ?>
+</center></p><hr>
+<h2><?php echo h($sections[$section][0]); ?></h2>
+<?php if ($feed_error): ?><p>Sorry, the news feed could not be loaded right now.</p>
+<?php else: foreach ($feed->get_items() as $item): ?>
+<h3><a href="article.php?url=<?php echo rawurlencode($item->get_permalink()); ?>"><?php echo h(plain_text($item->get_title())); ?></a></h3>
+<?php $description=plain_text($item->get_description()); if ($description!==''): ?><p><?php echo h($description); ?></p><?php endif; ?>
+<p><small><?php echo h($item->get_date('j F Y, g:i a')); ?></small></p><hr>
+<?php endforeach; endif; ?>
+<p><small>Powered by SimplePie and Mozilla Readability (PHP port).</small></p>
+</body></html>
