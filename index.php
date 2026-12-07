@@ -3,8 +3,8 @@ require_once __DIR__ . '/php/autoloader.php';
 function h($v) { return htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
 function plain_text($v) {
     $v = html_entity_decode(strip_tags((string)$v), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-    $v = strtr($v, array("‘"=>"'", "’"=>"'", "“"=>'"', "”"=>'"', "–"=>"-", "—"=>"-", "…"=>"..."));
-    return trim(preg_replace('/\s+/u', ' ', $v));
+    $v = strtr($v, array("‘"=>"' ", "’"=>"' ", "“"=>'"', "”"=>'"', "–"=>"-", "—"=>"-", "…"=>"..."));
+    return trim(preg_replace('/\\s+/u', ' ', $v));
 }
 $sections = array(
  'top'=>array('Top Stories','https://feed.theepochtimes.com/us/feed'),
@@ -18,13 +18,47 @@ $sections = array(
 );
 $section = isset($_GET['section']) ? strtolower($_GET['section']) : 'top';
 if (!isset($sections[$section])) $section = 'top';
+
+// Fetch and repair the RSS before SimplePie parses it. Cache repaired XML
+// for 15 minutes, and fall back to an older cached copy if the publisher is down.
+$feed_url = $sections[$section][1];
+$cache_file = sys_get_temp_dir() . '/68k-epoch-' . hash('sha256', $feed_url) . '.xml';
+$feed_xml = false;
+
+if (is_file($cache_file) && (time() - filemtime($cache_file)) < 900) {
+    $feed_xml = @file_get_contents($cache_file);
+}
+
+if ($feed_xml === false) {
+    $downloaded_xml = @file_get_contents($feed_url);
+
+    if ($downloaded_xml !== false) {
+        // Escape bare ampersands but preserve XML's five predefined entities
+        // and numeric character references.
+        $feed_xml = preg_replace(
+            '/&(?!(?:amp|lt|gt|quot|apos|#\\d+|#x[0-9a-fA-F]+);)/',
+            '&amp;',
+            $downloaded_xml
+        );
+
+        if ($feed_xml !== null) {
+            @file_put_contents($cache_file, $feed_xml, LOCK_EX);
+        }
+    } elseif (is_file($cache_file)) {
+        // Keep the site usable with stale data during a feed outage.
+        $feed_xml = @file_get_contents($cache_file);
+    }
+}
+
 $feed = new SimplePie();
-$feed->set_feed_url($sections[$section][1]);
-$feed->enable_cache(true);
-$feed->set_cache_location(sys_get_temp_dir());
-$feed->set_cache_duration(900);
-$feed->init();
-$feed_error = $feed->error();
+if ($feed_xml === false || $feed_xml === null) {
+    $feed_error = 'Unable to retrieve the news feed.';
+} else {
+    $feed->set_raw_data($feed_xml);
+    $feed->enable_cache(false);
+    $feed->init();
+    $feed_error = $feed->error();
+}
 ?>
 <!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 2.0//EN">
 <html><head><title>68k.epoch - Epoch Times for vintage computers</title>
