@@ -1,90 +1,77 @@
 <?php
-require_once('vendor/autoload.php');
-
-$article_url = "";
-$article_html = "";
-$error_text = "";
-$loc = "US";
-
-if( isset( $_GET['loc'] ) ) {
-    $loc = strtoupper($_GET["loc"]);
-}
-
-if( isset( $_GET['a'] ) ) {
-    $article_url = $_GET["a"];
-} else {
-    echo "What do you think you're doing... >:(";
-    exit();
-}
-
-if (substr( $article_url, 0, 23 ) != "https://news.google.com") {
-    echo("That's not news :(");
-    die();
-}
-
+require_once __DIR__ . '/vendor/autoload.php';
 use andreskrey\Readability\Readability;
 use andreskrey\Readability\Configuration;
-use andreskrey\Readability\ParseException;
 
-$configuration = new Configuration();
-$configuration
-    ->setArticleByLine(false);
-
-$readability = new Readability($configuration);
-
-if(!$article_html = file_get_contents($article_url)) {
-    $error_text .=  "Failed to get the article :( <br>";
+function h($v) { return htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
+function allowed_article_url($url) {
+    if (!filter_var($url, FILTER_VALIDATE_URL)) return false;
+    $p = parse_url($url);
+    return $p && strtolower($p['scheme'] ?? '') === 'https'
+        && in_array(strtolower($p['host'] ?? ''), array('theepochtimes.com','www.theepochtimes.com','m.theepochtimes.com'), true);
 }
-
+function fetch_article($url) {
+    for ($i=0; $i<5; $i++) {
+        if (!allowed_article_url($url)) throw new RuntimeException('Only Epoch Times article URLs are accepted.');
+        $ch=curl_init($url);
+        curl_setopt_array($ch,array(CURLOPT_RETURNTRANSFER=>true,CURLOPT_HEADER=>true,CURLOPT_FOLLOWLOCATION=>false,
+            CURLOPT_CONNECTTIMEOUT=>10,CURLOPT_TIMEOUT=>20,CURLOPT_USERAGENT=>'68k.epoch/1.0',
+            CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS));
+        $response=curl_exec($ch);
+        if ($response===false) { curl_close($ch); throw new RuntimeException('Could not retrieve the article.'); }
+        $status=curl_getinfo($ch,CURLINFO_RESPONSE_CODE); $size=curl_getinfo($ch,CURLINFO_HEADER_SIZE);
+        $headers=substr($response,0,$size); $body=substr($response,$size); curl_close($ch);
+        if (in_array($status,array(301,302,303,307,308),true)) {
+            if (!preg_match('/^Location:\s*(.+)$/im',$headers,$m)) throw new RuntimeException('Invalid publisher redirect.');
+            $next=trim($m[1]);
+            if (strpos($next,'/')===0) $next='https://www.theepochtimes.com'.$next;
+            $url=$next; continue;
+        }
+        if ($status<200 || $status>=300) throw new RuntimeException('Publisher returned HTTP '.$status.'.');
+        return $body;
+    }
+    throw new RuntimeException('Too many redirects.');
+}
+function copy_safe_nodes($source,$target) {
+    $allowed=array('p','br','h1','h2','h3','h4','ul','ol','li','blockquote','strong','b','em','i','a');
+    foreach ($source->childNodes as $child) {
+        if ($child->nodeType===XML_TEXT_NODE) { $target->appendChild($target->ownerDocument->createTextNode($child->nodeValue)); continue; }
+        if ($child->nodeType!==XML_ELEMENT_NODE) continue;
+        $tag=strtolower($child->nodeName);
+        if (!in_array($tag,$allowed,true)) { copy_safe_nodes($child,$target); continue; }
+        $new=$target->ownerDocument->createElement($tag);
+        if ($tag==='a') {
+            $href=$child->getAttribute('href');
+            if (filter_var($href,FILTER_VALIDATE_URL) && strtolower(parse_url($href,PHP_URL_SCHEME))==='https') $new->setAttribute('href',$href);
+        }
+        $target->appendChild($new);
+        copy_safe_nodes($child,$new);
+    }
+}
+function safe_article_html($html) {
+    $src=new DOMDocument(); libxml_use_internal_errors(true);
+    $src->loadHTML('<?xml encoding="UTF-8">'.$html,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING); libxml_clear_errors();
+    $dst=new DOMDocument('1.0','UTF-8'); $root=$dst->createElement('div'); $dst->appendChild($root);
+    $body=$src->getElementsByTagName('body')->item(0);
+    if ($body) copy_safe_nodes($body,$root);
+    $out=''; foreach ($root->childNodes as $node) $out.=$dst->saveHTML($node);
+    return $out;
+}
+$url=isset($_GET['url']) ? trim($_GET['url']) : '';
+$title='Article'; $content=''; $error='';
 try {
-    $readability->parse($article_html);
-    $readable_article = strip_tags($readability->getContent(), '<ol><ul><li><br><p><small><font><b><strong><i><em><blockquote><h1><h2><h3><h4><h5><h6>');
-    $readable_article = str_replace( 'strong>', 'b>', $readable_article ); //change <strong> to <b>
-    $readable_article = str_replace( 'em>', 'i>', $readable_article ); //change <em> to <i>
-    
-    $readable_article = clean_str($readable_article);
-    
-} catch (ParseException $e) {
-    $error_text .= 'Sorry! ' . $e->getMessage() . '<br>';
-}
-
-//replace chars that old machines probably can't handle
-function clean_str($str) {
-    $str = str_replace( "‘", "'", $str );    
-    $str = str_replace( "’", "'", $str );  
-    $str = str_replace( "“", '"', $str ); 
-    $str = str_replace( "”", '"', $str );
-    $str = str_replace( "–", '-', $str );
-
-    return $str;
-}
+    if (!allowed_article_url($url)) throw new RuntimeException('Please open an article from The Epoch Times news feed.');
+    $html=fetch_article($url);
+    $config=new Configuration(); $config->setArticleByLine(false);
+    $reader=new Readability($config); $reader->parse($html);
+    $title=$reader->getTitle() ?: 'Article';
+    $content=safe_article_html($reader->getContent());
+} catch (Throwable $e) { $error=$e->getMessage(); }
 ?>
 <!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 2.0//EN">
-<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
- 
- <html>
- <head>
-     <title><?php echo $readability->getTitle();?></title>
- </head>
- <body>
-    <small><a href="/index.php?loc=<?php echo $loc ?>">< Back to <font color="#9400d3">68k.news</font> <?php echo $loc ?> front page</a></small>
-    <h1><?php echo clean_str($readability->getTitle());?></h1>
-    <p><small><a href="<?php echo $article_url ?>" target="_blank">Original source</a> (on modern site) <?php
-        $img_num = 0;
-        $imgline_html = "| Article images:";
-        foreach ($readability->getImages() as $image_url):
-            //we can only do png and jpg
-            if (strpos($image_url, ".jpg") || strpos($image_url, ".jpeg") || strpos($image_url, ".png") === true) {
-                $img_num++;
-                $imgline_html .= " <a href='image.php?loc=" . $loc . "&i=" . $image_url . "'>[$img_num]</a> ";
-            }
-        endforeach;
-        if($img_num>0) {
-            echo  $imgline_html ;
-        }
-    ?></small></p>
-    <?php if($error_text) { echo "<p><font color='red'>" . $error_text . "</font></p>"; } ?>
-    <p><font size="4"><?php echo $readable_article;?></font></p>
-    <small><a href="/index.php?loc=<?php echo $loc ?>">< Back to <font color="#9400d3">68k.news</font> <?php echo $loc ?> front page</a></small>
- </body>
- </html>
+<html><head><title><?php echo h($title); ?></title>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head>
+<body><small><a href="index.php">Back to 68k.epoch</a><?php if (allowed_article_url($url)): ?> | <a href="<?php echo h($url); ?>">Original article</a><?php endif; ?></small>
+<hr><h1><?php echo h($title); ?></h1>
+<?php if ($error): ?><p><?php echo h($error); ?></p><?php else: ?><?php echo $content; ?><?php endif; ?>
+<hr><small><a href="index.php">Back to headlines</a></small></body></html>
