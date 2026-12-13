@@ -4,7 +4,7 @@ A lightweight, text-first view of The Epoch Times designed for vintage computers
 
 ## Requirements
 
-- PHP 7.4 or newer
+- PHP 8.1 or newer
 - PHP cURL and DOM extensions
 - PHP GD is not currently required (image proxying is not used by this version)
 - Composer
