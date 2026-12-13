@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/vendor/autoload.php';
-use andreskrey\Readability\Readability;
-use andreskrey\Readability\Configuration;
+use fivefilters\Readability\Readability;
+use fivefilters\Readability\Configuration;
 
 function h($v) { return htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
 function allowed_article_url($url) {
